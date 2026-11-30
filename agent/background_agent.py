@@ -59,11 +59,12 @@ def gh_put(path: str, body: dict):
 
 def fetch_issues(limit: int = 5) -> list[dict]:
     issues = gh_get(f"/repos/{REPO}/issues", state="open", per_page=limit)
-    # PR이 아닌 것, bot-processing 레이블 없는 것만
+    # PR이 아닌 것, 이미 처리 중이거나(bot-processing) 끝난 것(bot-done)은 제외
+    skip_labels = {"bot-processing", "bot-done"}
     return [
         i for i in issues
         if "pull_request" not in i
-        and "bot-processing" not in [l["name"] for l in i.get("labels", [])]
+        and not skip_labels & {l["name"] for l in i.get("labels", [])}
     ]
 
 
@@ -252,7 +253,8 @@ def commit_and_pr(
     r = requests.post(
         f"https://api.github.com/repos/{REPO}/pulls", headers=GH,
         json={"title": f"[bot] fix #{issue_num}: {issue_title}",
-              "head": branch, "base": default_branch, "body": pr_body}
+              "head": branch, "base": default_branch, "body": pr_body,
+              "draft": True}
     )
     if r.status_code == 422:
         return "(PR already exists)"
@@ -322,19 +324,30 @@ def process_issue(issue: dict, repo_context: str):
             break
         error = test_output  # 실패 메시지를 다음 시도에 전달
 
-    # PR 제출
-    pr_url = commit_and_pr(num, title, code, tests, test_output, plan)
-    log(num, f"PR OPENED — {pr_url}")
-
-    # 이슈 코멘트
-    status = "✅ Tests passed" if passed else "⚠️ Tests failed (code submitted anyway)"
-    requests.post(f"https://api.github.com/repos/{REPO}/issues/{num}/comments",
-                  headers=GH,
-                  json={"body": f"🤖 Background agent completed.\n{status}\nPR: {pr_url}"})
-
-    # 레이블 교체
     requests.delete(f"https://api.github.com/repos/{REPO}/issues/{num}/labels/bot-processing",
                     headers=GH)
+
+    if not passed:
+        # 검증 실패 — 깨진 코드를 올리지 않고 사람에게 알림만 남김
+        requests.post(f"https://api.github.com/repos/{REPO}/issues/{num}/comments",
+                      headers=GH,
+                      json={"body": (
+                          f"🤖 Background agent: {MAX_RETRIES + 1}번 시도했지만 테스트를 통과하지 못해 "
+                          f"커밋/PR 없이 중단합니다. 사람이 확인해 주세요.\n\n"
+                          f"<details><summary>마지막 테스트 출력</summary>\n\n```\n{test_output[:1500]}\n```\n</details>"
+                      )})
+        requests.post(f"https://api.github.com/repos/{REPO}/issues/{num}/labels",
+                      headers=GH, json={"labels": ["bot-failed"]})
+        log(num, "FAILED — no PR opened")
+        return None
+
+    # 검증 통과 — 커밋 + 푸시 + draft PR (merge는 사람이 직접)
+    pr_url = commit_and_pr(num, title, code, tests, test_output, plan)
+    log(num, f"DRAFT PR OPENED — {pr_url}")
+
+    requests.post(f"https://api.github.com/repos/{REPO}/issues/{num}/comments",
+                  headers=GH,
+                  json={"body": f"🤖 Background agent completed.\n✅ Tests passed\nDraft PR: {pr_url}"})
     requests.post(f"https://api.github.com/repos/{REPO}/issues/{num}/labels",
                   headers=GH, json={"labels": ["bot-done"]})
 
