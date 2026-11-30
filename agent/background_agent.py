@@ -160,17 +160,24 @@ PLAN: {plan.get('approach', '')}
 Rules:
 - Return ONLY raw Python code, no markdown fences
 - Include all necessary imports
-- Add a main() function
+- Define the functionality under the name the issue actually asks for
+  (e.g. if the issue wants a function called `add`, define `add`, not `main`)
 - Keep it under 100 lines
 """
 
     test_prompt = f"""
-Write pytest tests for this solution.
+Write pytest tests for the solution module at solutions/issue_{issue_num}.py.
 Issue: {issue_title}
 Test cases to cover: {plan.get('test_cases', [])}
 
+Import the solution at the top of the test file EXACTLY like this, then call
+whatever functions it defines as attributes of `solution` (e.g. solution.add(2, 3)):
+    from solutions import issue_{issue_num} as solution
+
+Do not use any other import style, and do not assume a function named `main`
+unless the issue explicitly asks for one.
+
 Return ONLY raw Python code. Use pytest. No markdown fences.
-The solution file will be imported as: from solutions.issue_{issue_num} import main
 """
 
     code  = _llm(code_prompt, temperature=0.2)
