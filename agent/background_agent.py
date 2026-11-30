@@ -158,12 +158,14 @@ def generate_code_and_tests(
     resource_rule = ""
     if has_resource_check:
         resource_rule = f"""
-- This solution is also measured while actually running, under these limits:
-  {limits}. Guard any work that should only run standalone behind
-  `if __name__ == "__main__":`, so importing the module for tests is safe,
-  but running `python issue_{issue_num}.py` directly performs the real work
-  end-to-end and must stay within the stated limits (e.g. don't keep
-  unbounded lists/caches growing — release or cap them)."""
+- This solution is ALSO measured while actually running as a script, under
+  these limits: {limits}. Structure it as testable functions (so pytest can
+  call them directly and cheaply, without doing the full heavy work) PLUS a
+  `if __name__ == "__main__":` block that performs the real work end-to-end
+  by calling those functions. Running `python issue_{issue_num}.py` directly
+  must stay within the stated limits (e.g. don't keep unbounded lists/caches
+  growing — release or cap them). Importing the module must NOT trigger the
+  heavy work, only define it."""
 
     code_prompt = f"""
 You are a senior engineer. Write Python code for this issue.
@@ -186,19 +188,14 @@ Rules:
 - Keep it under 100 lines{resource_rule}
 """
 
-    if has_resource_check:
-        test_prompt = f"""
-Write a minimal pytest smoke test for solutions/issue_{issue_num}.py.
-This solution is validated by actually running it and measuring resource
-usage (done separately, outside pytest), not by unit-testing functions.
-The ONLY requirement here is that importing the module doesn't raise:
-
-    from solutions import issue_{issue_num} as solution
-
-Return ONLY raw Python code, one short test function, no markdown fences.
-"""
-    else:
-        test_prompt = f"""
+    resource_test_note = (
+        f"\nNote: this module may also contain an `if __name__ == \"__main__\":` "
+        f"block that does heavier work under a resource limit ({limits}) — that "
+        f"block is checked separately by actually running the script, not by "
+        f"these tests. Just test the functions directly, with small/cheap inputs."
+        if has_resource_check else ""
+    )
+    test_prompt = f"""
 Write pytest tests for the solution module at solutions/issue_{issue_num}.py.
 Issue: {issue_title}
 Test cases to cover: {plan.get('test_cases', [])}
@@ -209,6 +206,7 @@ whatever functions it defines as attributes of `solution` (e.g. solution.add(2, 
 
 Do not use any other import style, and do not assume a function named `main`
 unless the issue explicitly asks for one.
+{resource_test_note}
 
 Return ONLY raw Python code. Use pytest. No markdown fences.
 """
