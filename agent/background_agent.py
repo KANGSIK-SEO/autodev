@@ -9,6 +9,7 @@ import base64
 import subprocess
 import tempfile
 import textwrap
+import time
 from datetime import datetime
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -115,22 +116,30 @@ REPO CONTEXT:
 ISSUE: {issue_title}
 {issue_body}
 
+If, and only if, the issue explicitly describes a resource ceiling the solution
+must respect while running (e.g. "128MB 넘으면 안 됨", "메모리 누수 없이",
+"CPU 50% 이하 유지"), fill resource_limits with that number. Otherwise leave
+every field in resource_limits null — most issues do NOT need this.
+
 Return ONLY valid JSON (no markdown):
 {{
   "filename": "solutions/issue_N.py",
   "approach": "one sentence plan",
   "test_cases": ["test case 1", "test case 2"],
-  "complexity": "low|medium|high"
+  "complexity": "low|medium|high",
+  "resource_limits": {{"memory_mb": null, "cpu_pct": null, "max_seconds": null}}
 }}
 """
     raw = _llm(prompt, temperature=0.1)
     # JSON 파싱 (마크다운 fence 제거)
     raw = raw.strip().strip("```json").strip("```").strip()
     try:
-        return json.loads(raw)
+        plan = json.loads(raw)
     except json.JSONDecodeError:
-        return {"filename": "solutions/issue_unknown.py", "approach": raw,
+        plan = {"filename": "solutions/issue_unknown.py", "approach": raw,
                 "test_cases": [], "complexity": "medium"}
+    plan.setdefault("resource_limits", {})
+    return plan
 
 
 # ── STEP 4: AI — 코드 + 테스트 생성 ─────────────────────────────────────────
@@ -143,6 +152,18 @@ def generate_code_and_tests(
     실패 시 prior_error를 넘겨서 재시도 → 자가 수정 루프.
     """
     retry_hint = f"\nPREVIOUS ATTEMPT FAILED:\n{prior_error}\nFix that error." if prior_error else ""
+    limits = plan.get("resource_limits") or {}
+    has_resource_check = any(v is not None for v in limits.values())
+
+    resource_rule = ""
+    if has_resource_check:
+        resource_rule = f"""
+- This solution is also measured while actually running, under these limits:
+  {limits}. Guard any work that should only run standalone behind
+  `if __name__ == "__main__":`, so importing the module for tests is safe,
+  but running `python issue_{issue_num}.py` directly performs the real work
+  end-to-end and must stay within the stated limits (e.g. don't keep
+  unbounded lists/caches growing — release or cap them)."""
 
     code_prompt = f"""
 You are a senior engineer. Write Python code for this issue.
@@ -162,10 +183,22 @@ Rules:
 - Include all necessary imports
 - Define the functionality under the name the issue actually asks for
   (e.g. if the issue wants a function called `add`, define `add`, not `main`)
-- Keep it under 100 lines
+- Keep it under 100 lines{resource_rule}
 """
 
-    test_prompt = f"""
+    if has_resource_check:
+        test_prompt = f"""
+Write a minimal pytest smoke test for solutions/issue_{issue_num}.py.
+This solution is validated by actually running it and measuring resource
+usage (done separately, outside pytest), not by unit-testing functions.
+The ONLY requirement here is that importing the module doesn't raise:
+
+    from solutions import issue_{issue_num} as solution
+
+Return ONLY raw Python code, one short test function, no markdown fences.
+"""
+    else:
+        test_prompt = f"""
 Write pytest tests for the solution module at solutions/issue_{issue_num}.py.
 Issue: {issue_title}
 Test cases to cover: {plan.get('test_cases', [])}
@@ -205,6 +238,97 @@ def run_tests_locally(issue_num: int, code: str, tests: str) -> tuple[bool, str]
         passed = result.returncode == 0
         output = result.stdout[-1500:] + result.stderr[-500:]
         return passed, output
+
+
+# ── STEP 5b: 리소스 임계치 검증 (실제 실행 중 메모리/CPU 관측) ───────────────
+#
+# "한도를 설정하고, 그 이상이면 코드에 이상이 있다고 본다" 를 코드로 구현한 것.
+# /proc 을 직접 읽는 이유: 이 워크플로는 ubuntu-latest(Linux) 러너에서만 돌고,
+# 별도 의존성(psutil 등) 없이 동작해야 해서.
+
+def _read_rss_mb(pid: int) -> float:
+    with open(f"/proc/{pid}/status") as f:
+        for line in f:
+            if line.startswith("VmRSS:"):
+                return int(line.split()[1]) / 1024  # kB -> MB
+    return 0.0
+
+
+def _read_cpu_ticks(pid: int) -> int:
+    with open(f"/proc/{pid}/stat") as f:
+        parts = f.read().split()
+    return int(parts[13]) + int(parts[14])  # utime + stime
+
+
+_CLOCK_TICKS = os.sysconf("SC_CLK_TCK")
+
+
+def check_resource_usage(issue_num: int, code: str, limits: dict,
+                          poll_interval: float = 0.2) -> tuple[bool, str]:
+    """
+    생성된 코드를 실제로 `python issue_N.py`로 실행하면서 RSS/CPU를 주기적으로
+    관측. limits(memory_mb/cpu_pct) 를 넘는 순간 즉시 종료하고 "코드 결함"으로
+    판정 — 사람이 한 번 보고 나서가 아니라, 넘는 순간 바로 실패 처리한다.
+    """
+    mem_limit = limits.get("memory_mb")
+    cpu_limit = limits.get("cpu_pct")
+    max_seconds = limits.get("max_seconds") or 30
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        script = Path(tmpdir) / f"issue_{issue_num}.py"
+        script.write_text(code)
+
+        proc = subprocess.Popen(
+            ["python3", script.name], cwd=tmpdir,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        start = time.monotonic()
+        peak_rss = 0.0
+        peak_cpu = 0.0
+        last_ticks, last_t = None, start
+
+        try:
+            while proc.poll() is None:
+                elapsed = time.monotonic() - start
+                if elapsed > max_seconds:
+                    proc.kill()
+                    return False, (f"timeout: {max_seconds}s 넘도록 끝나지 않음 "
+                                    f"(peak RSS={peak_rss:.1f}MB) — 코드 결함으로 간주")
+
+                try:
+                    peak_rss = max(peak_rss, _read_rss_mb(proc.pid))
+                    if cpu_limit is not None:
+                        ticks = _read_cpu_ticks(proc.pid)
+                        now = time.monotonic()
+                        if last_ticks is not None and now > last_t:
+                            cpu_pct = (ticks - last_ticks) / _CLOCK_TICKS / (now - last_t) * 100
+                            peak_cpu = max(peak_cpu, cpu_pct)
+                        last_ticks, last_t = ticks, now
+                except (FileNotFoundError, ProcessLookupError):
+                    break  # 측정 사이에 프로세스가 이미 종료됨
+
+                if mem_limit is not None and peak_rss > mem_limit:
+                    proc.kill()
+                    return False, (f"메모리 임계치 초과: RSS {peak_rss:.1f}MB > "
+                                    f"한도 {mem_limit}MB — 코드 결함(누수)으로 간주하고 종료")
+                if cpu_limit is not None and peak_cpu > cpu_limit:
+                    proc.kill()
+                    return False, (f"CPU 임계치 초과: {peak_cpu:.1f}% > "
+                                    f"한도 {cpu_limit}% — 코드 결함으로 간주하고 종료")
+
+                time.sleep(poll_interval)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+
+        stdout, stderr = proc.communicate(timeout=5)
+        if proc.returncode not in (0, None):
+            return False, f"프로세스가 비정상 종료(code={proc.returncode})\n{stderr[-1000:]}"
+
+        summary = f"peak RSS={peak_rss:.1f}MB"
+        if cpu_limit is not None:
+            summary += f", peak CPU={peak_cpu:.1f}%"
+        return True, f"리소스 검증 통과 ({summary}, limits={limits})"
 
 
 # ── STEP 6: GitHub에 커밋 + PR ───────────────────────────────────────────────
@@ -314,7 +438,12 @@ def process_issue(issue: dict, repo_context: str):
     plan = plan_solution(title, body, repo_context)
     log(num, f"PLAN — {plan.get('approach', '?')} [{plan.get('complexity')}]")
 
-    # 코드 생성 + 테스트 + 자가 수정 루프
+    # 코드 생성 + 테스트(+ 리소스 검증) + 자가 수정 루프
+    limits = plan.get("resource_limits") or {}
+    has_resource_check = any(v is not None for v in limits.values())
+    if has_resource_check:
+        log(num, f"RESOURCE LIMITS — {limits}")
+
     error = ""
     passed = False
     for attempt in range(MAX_RETRIES + 1):
@@ -325,6 +454,14 @@ def process_issue(issue: dict, repo_context: str):
             passed, test_output = run_tests_locally(num, code, tests)
         except Exception as e:
             passed, test_output = False, str(e)
+
+        if passed and has_resource_check:
+            try:
+                res_ok, res_msg = check_resource_usage(num, code, limits)
+            except Exception as e:
+                res_ok, res_msg = False, str(e)
+            passed = res_ok
+            test_output = f"{test_output}\n\n--- resource check ---\n{res_msg}"
 
         log(num, f"TESTS {'PASS ✅' if passed else 'FAIL ❌'}")
         if passed:
