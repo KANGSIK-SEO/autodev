@@ -1,6 +1,6 @@
 # Auto-generated for issue #1: 테스트: 두 수를 더하는 add 함수 추가
-# Generated: 2026-11-30T13:21:40.227445Z
-# Approach: agent 디렉토리 코딩 에이전트 스타일에 맞춰 add(a, b) 함수를 정의하고, 타입 힌트와 간단한 docstring을 포함한 단일 파일로 작성한다.
+# Generated: 2026-11-30T13:38:22.014908Z
+# Approach: agent 디렉토리 스타일에 맞춰 두 숫자를 더하는 add(a, b) 함수를 정의하고 docstring과 타입 힌트를 포함한다.
 
 import os
 import json
@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "")
-OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
+UPSTAGE_API_KEY = os.environ.get("UPSTAGE_API_KEY", "")
 REPO = os.environ.get("GITHUB_REPO", "KANGSIK-SEO/autodev")
 
 HEADERS = {
@@ -20,9 +20,7 @@ HEADERS = {
 }
 
 
-# ── 1. 이슈 읽기 ─────────────────────────────────────────────────────────────
-
-def add(a: float, b: float) -> float:
+def add(a: int | float, b: int | float) -> int | float:
     """두 수를 더한 결과를 반환한다.
 
     Args:
