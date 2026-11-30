@@ -262,6 +262,23 @@ def _read_cpu_ticks(pid: int) -> int:
 
 _CLOCK_TICKS = os.sysconf("SC_CLK_TCK")
 
+# 이슈별 한도와는 별개로, 폴링이 따라잡기 전에 생성된 코드가 CI 러너 자체를
+# 통째로 OOM 시키는 것만 막는 절대 안전망. 이슈가 요청한 숫자(예: 50MB)에
+# 딱 맞춰 걸면 python3 인터프리터의 기본 가상메모리 사용량(보통 100MB+)
+# 때문에 "정상" 코드까지 즉시 죽어버려서, 일부러 넉넉하게 잡는다.
+_HARD_MEM_CEILING_MB = 2048
+
+
+def _apply_hard_memory_ceiling():
+    """subprocess의 preexec_fn으로 전달 — 반드시 함수 자체를 넘겨야 하며
+    호출 결과(None)를 넘기면 자식 프로세스에 아무 제한도 걸리지 않는다."""
+    try:
+        import resource as _resource
+        cap = _HARD_MEM_CEILING_MB * 1024 * 1024
+        _resource.setrlimit(_resource.RLIMIT_AS, (cap, cap))
+    except (ValueError, OSError):
+        pass
+
 
 def check_resource_usage(issue_num: int, code: str, limits: dict,
                           poll_interval: float = 0.2) -> tuple[bool, str]:
@@ -281,6 +298,7 @@ def check_resource_usage(issue_num: int, code: str, limits: dict,
         proc = subprocess.Popen(
             ["python3", script.name], cwd=tmpdir,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            preexec_fn=_apply_hard_memory_ceiling,
         )
         start = time.monotonic()
         peak_rss = 0.0
