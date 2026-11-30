@@ -472,6 +472,35 @@ PROBLEM: <one sentence>
     return reply.upper().startswith("OK"), reply
 
 
+def progress_note(issue_title: str, attempt: int, status_line: str) -> str:
+    """
+    새벽 내내 사람 없이 혼자 도는 걸 아침에 한눈에 보려고, sub 에이전트가
+    시도마다 짧은 한국어 진행 메모를 남김 (훅: 매 시도 끝에 호출됨).
+    """
+    prompt = f"""
+Summarize this coding-agent attempt in ONE short Korean sentence for a human
+to read tomorrow morning. Issue: {issue_title}
+Attempt {attempt}: {status_line}
+Reply with just the one sentence, no preamble.
+"""
+    try:
+        return _llm(prompt, temperature=0.3).strip()
+    except Exception:
+        return status_line
+
+
+def post_or_update_comment(num: int, comment_id, body: str):
+    """댓글을 계속 새로 남기지 않고 하나를 계속 갱신 — 아침에 볼 진행 기록용."""
+    if comment_id is None:
+        r = requests.post(f"https://api.github.com/repos/{REPO}/issues/{num}/comments",
+                           headers=GH, json={"body": body})
+        r.raise_for_status()
+        return r.json()["id"]
+    requests.patch(f"https://api.github.com/repos/{REPO}/issues/comments/{comment_id}",
+                    headers=GH, json={"body": body})
+    return comment_id
+
+
 # ── 이슈 1개 전체 처리 파이프라인 ────────────────────────────────────────────
 
 def process_issue(issue: dict, repo_context: str):
@@ -495,6 +524,9 @@ def process_issue(issue: dict, repo_context: str):
     if has_resource_check:
         log(num, f"RESOURCE LIMITS — {limits}")
 
+    comment_id = None     # 진행 기록용 댓글 1개를 계속 갱신 (아침에 볼 기록)
+    progress_log = []
+
     error = ""
     passed = False
     for attempt in range(MAX_RETRIES + 1):
@@ -505,30 +537,37 @@ def process_issue(issue: dict, repo_context: str):
         if not syntax_ok:
             passed, test_output = False, f"문법 오류(하네스에서 즉시 차단): {syntax_err}"
             log(num, f"HARNESS FAIL — {syntax_err}")
-            error = test_output
-            continue  # pytest/리소스 체크까지 갈 필요 없음
-
-        try:
-            passed, test_output = run_tests_locally(num, code, tests)
-        except Exception as e:
-            passed, test_output = False, str(e)
-
-        if passed and has_resource_check:
+        else:
             try:
-                res_ok, res_msg = check_resource_usage(num, code, limits)
+                passed, test_output = run_tests_locally(num, code, tests)
             except Exception as e:
-                res_ok, res_msg = False, str(e)
-            passed = res_ok
-            test_output = f"{test_output}\n\n--- resource check ---\n{res_msg}"
+                passed, test_output = False, str(e)
 
-        # sub 에이전트 검증 — 매 시도가 아니라 엇박자로 (홀수 번째 시도에서만 끼어듦)
-        if passed and attempt % 2 == 1:
-            sub_ok, sub_note = sub_agent_review(code, tests, title)
-            log(num, f"SUB-AGENT {'OK' if sub_ok else 'FLAG'} — {sub_note}")
-            passed = sub_ok
-            test_output = f"{test_output}\n\n--- sub-agent review ---\n{sub_note}"
+            if passed and has_resource_check:
+                try:
+                    res_ok, res_msg = check_resource_usage(num, code, limits)
+                except Exception as e:
+                    res_ok, res_msg = False, str(e)
+                passed = res_ok
+                test_output = f"{test_output}\n\n--- resource check ---\n{res_msg}"
+
+            # 종료 직전 훅 — 통과해서 나가려는 바로 그 순간마다 독립 리뷰어를 한 번 더 부름.
+            # (자기가 쓴 코드를 같은 맥락으로 다시 보면 실수를 못 잡는다는 게 알려진 실패
+            #  패턴이라, pytest만 믿고 바로 내보내지 않음)
+            if passed:
+                sub_ok, sub_note = sub_agent_review(code, tests, title)
+                log(num, f"SUB-AGENT {'OK' if sub_ok else 'FLAG'} — {sub_note}")
+                passed = sub_ok
+                test_output = f"{test_output}\n\n--- sub-agent review ---\n{sub_note}"
 
         log(num, f"TESTS {'PASS ✅' if passed else 'FAIL ❌'}")
+
+        # 훅: 시도마다 sub 에이전트가 진행 메모를 남기고, 댓글 하나를 계속 갱신
+        status_line = (("PASS" if passed else "FAIL") + " — " + test_output[:150]).replace("\n", " ")
+        note = progress_note(title, attempt + 1, status_line)
+        progress_log.append(f"- 시도 {attempt + 1}: {note}")
+        comment_id = post_or_update_comment(num, comment_id, "🤖 진행 중...\n\n" + "\n".join(progress_log))
+
         if passed:
             break
         error = test_output  # 실패 메시지를 다음 시도에 전달
@@ -537,14 +576,12 @@ def process_issue(issue: dict, repo_context: str):
                     headers=GH)
 
     if not passed:
-        # 검증 실패 — 깨진 코드를 올리지 않고 사람에게 알림만 남김
-        requests.post(f"https://api.github.com/repos/{REPO}/issues/{num}/comments",
-                      headers=GH,
-                      json={"body": (
-                          f"🤖 Background agent: {MAX_RETRIES + 1}번 시도했지만 테스트를 통과하지 못해 "
-                          f"커밋/PR 없이 중단합니다. 사람이 확인해 주세요.\n\n"
-                          f"<details><summary>마지막 테스트 출력</summary>\n\n```\n{test_output[:1500]}\n```\n</details>"
-                      )})
+        # 검증 실패 — 깨진 코드를 올리지 않고, 진행 기록 댓글에 결론만 덧붙임
+        final_body = ("🤖 진행 기록\n\n" + "\n".join(progress_log) +
+                      f"\n\n**결론: {MAX_RETRIES + 1}번 시도했지만 검증 실패 — 커밋/PR 없이 중단. "
+                      f"사람이 확인해 주세요.**\n\n"
+                      f"<details><summary>마지막 검증 출력</summary>\n\n```\n{test_output[:1500]}\n```\n</details>")
+        post_or_update_comment(num, comment_id, final_body)
         requests.post(f"https://api.github.com/repos/{REPO}/issues/{num}/labels",
                       headers=GH, json={"labels": ["bot-failed"]})
         log(num, "FAILED — no PR opened")
@@ -554,9 +591,9 @@ def process_issue(issue: dict, repo_context: str):
     pr_url = commit_and_pr(num, title, code, tests, test_output, plan)
     log(num, f"DRAFT PR OPENED — {pr_url}")
 
-    requests.post(f"https://api.github.com/repos/{REPO}/issues/{num}/comments",
-                  headers=GH,
-                  json={"body": f"🤖 Background agent completed.\n✅ Tests passed\nDraft PR: {pr_url}"})
+    final_body = ("🤖 진행 기록\n\n" + "\n".join(progress_log) +
+                  f"\n\n**결론: ✅ 검증 통과, Draft PR 오픈 — {pr_url}**")
+    post_or_update_comment(num, comment_id, final_body)
     requests.post(f"https://api.github.com/repos/{REPO}/issues/{num}/labels",
                   headers=GH, json={"labels": ["bot-done"]})
 
