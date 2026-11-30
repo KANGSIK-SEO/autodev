@@ -437,6 +437,41 @@ def _llm(prompt: str, temperature: float = 0.2) -> str:
     return r.json()["choices"][0]["message"]["content"].strip()
 
 
+# ── 하네스: AI가 삽질하는 걸 조기에 잡는 저렴한 체크 ───────────────────────────
+
+def check_syntax(code: str) -> tuple[bool, str]:
+    """pytest를 돌릴 것도 없이 즉시 걸러내는 공짜 체크."""
+    try:
+        compile(code, "<generated>", "exec")
+        return True, ""
+    except SyntaxError as e:
+        return False, str(e)
+
+
+def sub_agent_review(code: str, tests: str, issue_title: str) -> tuple[bool, str]:
+    """
+    메인 생성 루프와 같은 타이밍이 아니라 엇박자로 끼어드는 독립 검토자.
+    같은 모델이 방금 쓴 코드를 같은 맥락으로 또 보면 자기 실수를 못 잡으므로,
+    완전히 새 프롬프트로 "저자가 아닌 리뷰어" 역할만 맡겨 다시 묻는다.
+    """
+    prompt = f"""
+You are an independent reviewer (not the author). Issue: {issue_title}
+
+CODE:
+{code[:2000]}
+
+TESTS:
+{tests[:1000]}
+
+Look only for real correctness bugs (ignore style). Reply with exactly one line:
+OK
+or
+PROBLEM: <one sentence>
+"""
+    reply = _llm(prompt, temperature=0.0).strip()
+    return reply.upper().startswith("OK"), reply
+
+
 # ── 이슈 1개 전체 처리 파이프라인 ────────────────────────────────────────────
 
 def process_issue(issue: dict, repo_context: str):
@@ -466,6 +501,13 @@ def process_issue(issue: dict, repo_context: str):
         code, tests = generate_code_and_tests(num, title, body, plan, repo_context, error)
         log(num, f"GENERATED code={len(code)}c tests={len(tests)}c (attempt {attempt+1})")
 
+        syntax_ok, syntax_err = check_syntax(code)
+        if not syntax_ok:
+            passed, test_output = False, f"문법 오류(하네스에서 즉시 차단): {syntax_err}"
+            log(num, f"HARNESS FAIL — {syntax_err}")
+            error = test_output
+            continue  # pytest/리소스 체크까지 갈 필요 없음
+
         try:
             passed, test_output = run_tests_locally(num, code, tests)
         except Exception as e:
@@ -478,6 +520,13 @@ def process_issue(issue: dict, repo_context: str):
                 res_ok, res_msg = False, str(e)
             passed = res_ok
             test_output = f"{test_output}\n\n--- resource check ---\n{res_msg}"
+
+        # sub 에이전트 검증 — 매 시도가 아니라 엇박자로 (홀수 번째 시도에서만 끼어듦)
+        if passed and attempt % 2 == 1:
+            sub_ok, sub_note = sub_agent_review(code, tests, title)
+            log(num, f"SUB-AGENT {'OK' if sub_ok else 'FLAG'} — {sub_note}")
+            passed = sub_ok
+            test_output = f"{test_output}\n\n--- sub-agent review ---\n{sub_note}"
 
         log(num, f"TESTS {'PASS ✅' if passed else 'FAIL ❌'}")
         if passed:
