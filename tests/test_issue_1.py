@@ -1,8 +1,7 @@
-import pytest
 from solutions import issue_1 as solution
 
-def test_add_positive_numbers():
-    assert solution.add(2, 3) == 5
+def test_add_positive():
+    assert solution.add(1, 2) == 3
 
 def test_add_negative_and_positive():
     assert solution.add(-1, 1) == 0
