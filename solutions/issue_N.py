@@ -1,6 +1,6 @@
 # Auto-generated for issue #1: 테스트: 두 수를 더하는 add 함수 추가
-# Generated: 2026-12-04T05:48:09.115810Z
-# Approach: Implement a simple add(a, b) function that returns the sum of two numbers, following the agent directory style.
+# Generated: 2026-12-04T14:33:42.800459Z
+# Approach: agent 디렉토리 스타일에 맞춰 두 수를 더하는 add(a, b) 함수를 정의하고, 타입 힌트와 간단한 docstring을 추가한다.
 
 import os
 import json
@@ -20,13 +20,21 @@ HEADERS = {
 }
 
 
-def add(a, b):
-    """두 수를 더하는 함수"""
+def add(a: float, b: float) -> float:
+    """두 수를 더한 결과를 반환한다.
+
+    Args:
+        a: 첫 번째 숫자
+        b: 두 번째 숫자
+
+    Returns:
+        a와 b의 합
+    """
     return a + b
 
 
 if __name__ == "__main__":
     result = add(3, 5)
     print(f"add(3, 5) = {result}")
-    assert result == 8, "테스트 실패: 3 + 5 는 8 이어야 합니다"
+    assert result == 8, f"Expected 8, got {result}"
     print("테스트 통과")
