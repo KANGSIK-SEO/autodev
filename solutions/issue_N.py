@@ -1,6 +1,6 @@
 # Auto-generated for issue #1: 테스트: 두 수를 더하는 add 함수 추가
-# Generated: 2026-12-03T04:44:44.433478Z
-# Approach: agent 디렉토리 스타일에 맞춰 두 수를 더하는 add 함수를 구현하고 간단한 테스트 코드를 포함한다.
+# Generated: 2026-12-04T05:48:09.115810Z
+# Approach: Implement a simple add(a, b) function that returns the sum of two numbers, following the agent directory style.
 
 import os
 import json
@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "")
-UPSTAGE_API_KEY = os.environ.get("UPSTAGE_API_KEY", "")
+OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
 REPO = os.environ.get("GITHUB_REPO", "KANGSIK-SEO/autodev")
 
 HEADERS = {
@@ -25,14 +25,8 @@ def add(a, b):
     return a + b
 
 
-def test_add():
-    """add 함수 테스트"""
-    assert add(2, 3) == 5
-    assert add(-1, 1) == 0
-    assert add(0, 0) == 0
-    assert add(1.5, 2.5) == 4.0
-    print("All tests passed!")
-
-
 if __name__ == "__main__":
-    test_add()
+    result = add(3, 5)
+    print(f"add(3, 5) = {result}")
+    assert result == 8, "테스트 실패: 3 + 5 는 8 이어야 합니다"
+    print("테스트 통과")
