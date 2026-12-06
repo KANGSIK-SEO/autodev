@@ -1,3 +1,4 @@
+import pytest
 from solutions import issue_1 as solution
 
 def test_add_positive_numbers():
