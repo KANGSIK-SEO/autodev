@@ -1,15 +1,30 @@
 # Auto-generated for issue #1: 테스트: 두 수를 더하는 add 함수 추가
-# Generated: 2026-12-08T12:58:33.179985Z
-# Approach: Implement a simple add(a, b) function that returns the sum of two numbers, following the agent directory style with docstring and type hints.
+# Generated: 2026-12-10T01:41:07.319817Z
+# Approach: Add a simple Python function add(a, b) that returns the sum of two numbers, following the agent directory style.
 
-def add(a: float, b: float) -> float:
-    """두 수를 더하는 함수.
+import os
+import json
+import time
+import subprocess
+import requests
+from datetime import datetime
+from pathlib import Path
 
-    Args:
-        a: 첫 번째 숫자
-        b: 두 번째 숫자
+GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "")
+OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
+REPO = os.environ.get("GITHUB_REPO", "KANGSIK-SEO/autodev")
 
-    Returns:
-        a와 b의 합
-    """
+HEADERS = {
+    "Authorization": f"token {GITHUB_TOKEN}",
+    "Accept": "application/vnd.github.v3+json",
+}
+
+
+def add(a, b):
+    """두 수를 더하는 함수"""
     return a + b
+
+
+if __name__ == "__main__":
+    result = add(3, 5)
+    print(f"add(3, 5) = {result}")
