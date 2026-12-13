@@ -1,6 +1,6 @@
 # Auto-generated for issue #1: 테스트: 두 수를 더하는 add 함수 추가
-# Generated: 2026-12-13T06:47:52.617659Z
-# Approach: Implement a simple add(a, b) function in Python that returns the sum of two numbers, following the agent directory style.
+# Generated: 2026-12-13T22:42:56.985611Z
+# Approach: agent/ 디렉토리 스타일에 맞춰 두 숫자를 더하는 add(a, b) 함수를 작성하고 간단한 테스트 코드를 포함한다.
 
 import os
 import json
@@ -25,8 +25,14 @@ def add(a, b):
     return a + b
 
 
+def test_add():
+    """add 함수 테스트"""
+    assert add(2, 3) == 5
+    assert add(-1, 1) == 0
+    assert add(0, 0) == 0
+    assert add(1.5, 2.5) == 4.0
+    print("All tests passed!")
+
+
 if __name__ == "__main__":
-    result = add(3, 5)
-    print(f"add(3, 5) = {result}")
-    assert result == 8, "테스트 실패"
-    print("테스트 통과")
+    test_add()
