@@ -1,10 +1,13 @@
 from solutions import issue_1 as solution
 
-def test_add_positive_numbers():
+def test_add_positive():
     assert solution.add(2, 3) == 5
 
-def test_add_negative_and_positive():
+def test_add_negative_positive():
     assert solution.add(-1, 1) == 0
 
-def test_add_zeros():
+def test_add_zero():
     assert solution.add(0, 0) == 0
+
+def test_add_float():
+    assert solution.add(1.5, 2.5) == 4.0
