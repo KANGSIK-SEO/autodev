@@ -1,6 +1,6 @@
 # Auto-generated for issue #1: 테스트: 두 수를 더하는 add 함수 추가
-# Generated: 2026-12-18T17:49:40.790675Z
-# Approach: agent 디렉토리 스타일에 맞춰 두 숫자를 더하는 add 함수를 정의하고, 타입 힌트와 간단한 docstring을 추가한다.
+# Generated: 2026-12-18T21:44:26.399592Z
+# Approach: Create a simple add(a, b) function in the agent directory style that returns the sum of two numbers.
 
 import os
 import json
@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "")
-OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
+UPSTAGE_API_KEY = os.environ.get("UPSTAGE_API_KEY", "")
 REPO = os.environ.get("GITHUB_REPO", "KANGSIK-SEO/autodev")
 
 HEADERS = {
@@ -20,16 +20,8 @@ HEADERS = {
 }
 
 
-def add(a: float, b: float) -> float:
-    """두 수를 더한 결과를 반환합니다.
-
-    Args:
-        a: 첫 번째 숫자
-        b: 두 번째 숫자
-
-    Returns:
-        a와 b의 합
-    """
+def add(a, b):
+    """두 수를 더하는 함수"""
     return a + b
 
 
