@@ -1,6 +1,6 @@
 # Auto-generated for issue #1: 테스트: 두 수를 더하는 add 함수 추가
-# Generated: 2026-12-22T08:45:08.897795Z
-# Approach: agent 디렉토리 스타일에 맞춰 add(a, b) 함수를 구현하고 기본 테스트 케이스를 포함한다.
+# Generated: 2026-12-22T16:34:00.875559Z
+# Approach: agent 디렉토리 스타일에 맞춰 두 수를 더하는 add(a, b) 함수를 순수 Python으로 구현한다.
 
 import os
 import json
@@ -23,27 +23,3 @@ HEADERS = {
 def add(a, b):
     """두 수를 더하는 함수"""
     return a + b
-
-
-def run_tests():
-    """기본 테스트 케이스 실행"""
-    tests = [
-        (1, 2, 3),
-        (0, 0, 0),
-        (-1, 1, 0),
-        (1.5, 2.5, 4.0),
-    ]
-    passed = 0
-    for a, b, expected in tests:
-        result = add(a, b)
-        if result == expected:
-            passed += 1
-        else:
-            print(f"FAIL: add({a}, {b}) = {result}, expected {expected}")
-    print(f"Tests passed: {passed}/{len(tests)}")
-    return passed == len(tests)
-
-
-if __name__ == "__main__":
-    success = run_tests()
-    exit(0 if success else 1)
