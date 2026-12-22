@@ -1,5 +1,5 @@
 # Auto-generated for issue #1: 테스트: 두 수를 더하는 add 함수 추가
-# Generated: 2026-12-22T02:00:22.520466Z
+# Generated: 2026-12-22T21:50:51.516851Z
 # Approach: agent 디렉토리 스타일에 맞춰 두 수를 더하는 add(a, b) 함수를 정의하고, 타입 힌트와 간단한 docstring을 추가한다.
 
 import os
@@ -9,15 +9,6 @@ import subprocess
 import requests
 from datetime import datetime
 from pathlib import Path
-
-GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "")
-OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
-REPO = os.environ.get("GITHUB_REPO", "KANGSIK-SEO/autodev")
-
-HEADERS = {
-    "Authorization": f"token {GITHUB_TOKEN}",
-    "Accept": "application/vnd.github.v3+json",
-}
 
 
 def add(a: float, b: float) -> float:
