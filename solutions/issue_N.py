@@ -1,24 +1,49 @@
 # Auto-generated for issue #1: 테스트: 두 수를 더하는 add 함수 추가
-# Generated: 2026-12-21T19:43:41.547066Z
-# Approach: agent/ 디렉토리 스타일에 맞춰 add(a, b) 함수를 정의하고 기본 테스트 케이스를 포함한 Python 파일을 생성한다.
+# Generated: 2026-12-22T08:45:08.897795Z
+# Approach: agent 디렉토리 스타일에 맞춰 add(a, b) 함수를 구현하고 기본 테스트 케이스를 포함한다.
 
 import os
-import sys
+import json
+import time
+import subprocess
+import requests
+from datetime import datetime
 from pathlib import Path
+
+GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "")
+OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
+REPO = os.environ.get("GITHUB_REPO", "KANGSIK-SEO/autodev")
+
+HEADERS = {
+    "Authorization": f"token {GITHUB_TOKEN}",
+    "Accept": "application/vnd.github.v3+json",
+}
+
 
 def add(a, b):
     """두 수를 더하는 함수"""
     return a + b
 
+
 def run_tests():
-    """기본 테스트 케이스"""
-    assert add(1, 2) == 3, "add(1, 2) should be 3"
-    assert add(-1, 1) == 0, "add(-1, 1) should be 0"
-    assert add(0, 0) == 0, "add(0, 0) should be 0"
-    assert add(1.5, 2.5) == 4.0, "add(1.5, 2.5) should be 4.0"
-    print("All tests passed!")
-    return True
+    """기본 테스트 케이스 실행"""
+    tests = [
+        (1, 2, 3),
+        (0, 0, 0),
+        (-1, 1, 0),
+        (1.5, 2.5, 4.0),
+    ]
+    passed = 0
+    for a, b, expected in tests:
+        result = add(a, b)
+        if result == expected:
+            passed += 1
+        else:
+            print(f"FAIL: add({a}, {b}) = {result}, expected {expected}")
+    print(f"Tests passed: {passed}/{len(tests)}")
+    return passed == len(tests)
+
 
 if __name__ == "__main__":
     success = run_tests()
-    sys.exit(0 if success else 1)
+    exit(0 if success else 1)
