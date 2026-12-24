@@ -1,6 +1,6 @@
 # Auto-generated for issue #1: 테스트: 두 수를 더하는 add 함수 추가
-# Generated: 2026-12-22T21:50:51.516851Z
-# Approach: agent 디렉토리 스타일에 맞춰 두 수를 더하는 add(a, b) 함수를 정의하고, 타입 힌트와 간단한 docstring을 추가한다.
+# Generated: 2026-12-24T01:49:00.007286Z
+# Approach: agent/ 디렉토리 스타일에 맞춰 두 숫자를 더하는 add(a, b) 함수를 정의하고 간단한 테스트 코드를 포함한다.
 
 import os
 import json
@@ -10,20 +10,29 @@ import requests
 from datetime import datetime
 from pathlib import Path
 
+GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "")
+OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
+REPO = os.environ.get("GITHUB_REPO", "KANGSIK-SEO/autodev")
 
-def add(a: float, b: float) -> float:
-    """두 수를 더한 결과를 반환한다.
+HEADERS = {
+    "Authorization": f"token {GITHUB_TOKEN}",
+    "Accept": "application/vnd.github.v3+json",
+}
 
-    Args:
-        a: 첫 번째 숫자
-        b: 두 번째 숫자
 
-    Returns:
-        a와 b의 합
-    """
+def add(a, b):
+    """두 수를 더하는 함수"""
     return a + b
 
 
+def test_add():
+    """add 함수 테스트"""
+    assert add(1, 2) == 3
+    assert add(-1, 1) == 0
+    assert add(0, 0) == 0
+    assert add(1.5, 2.5) == 4.0
+    print("모든 테스트 통과")
+
+
 if __name__ == "__main__":
-    result = add(3, 5)
-    print(f"add(3, 5) = {result}")
+    test_add()
