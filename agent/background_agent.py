@@ -3,34 +3,38 @@ Background Coding Agent — Devin/Agent Smith 스타일
 흐름: 이슈 감지 → 리포 분석 → 계획 수립 → 코드+테스트 생성 → 자가 검증 → PR
 """
 
-import os
-import json
 import base64
+import json
+import os
 import subprocess
 import tempfile
 import textwrap
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
-from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import requests
 
 # ── 설정 ─────────────────────────────────────────────────────────────────────
 
-GITHUB_TOKEN   = os.environ.get("GITHUB_TOKEN", "")
+GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "")
 UPSTAGE_API_KEY = os.environ.get("UPSTAGE_API_KEY", "")
-REPO           = os.environ.get("GITHUB_REPO", "KANGSIK-SEO/autodev")
-MAX_WORKERS    = int(os.environ.get("AGENT_WORKERS", "3"))  # 병렬 이슈 처리 수
-MAX_RETRIES    = 2                                           # 테스트 실패 시 재시도
+REPO = os.environ.get("GITHUB_REPO", "KANGSIK-SEO/autodev")
+MAX_WORKERS = int(os.environ.get("AGENT_WORKERS", "3"))  # 병렬 이슈 처리 수
+MAX_RETRIES = 2  # 테스트 실패 시 재시도
 
-GH = {"Authorization": f"token {GITHUB_TOKEN}", "Accept": "application/vnd.github.v3+json"}
+GH = {
+    "Authorization": f"token {GITHUB_TOKEN}",
+    "Accept": "application/vnd.github.v3+json",
+}
 
 
 # ── 로그 ─────────────────────────────────────────────────────────────────────
 
+
 def log(issue_num: int | str, msg: str):
-    ts   = datetime.utcnow().strftime("%H:%M:%S")
+    ts = datetime.utcnow().strftime("%H:%M:%S")
     line = f"[{ts}][#{issue_num}] {msg}"
     print(line)
     Path("logs").mkdir(exist_ok=True)
@@ -40,15 +44,20 @@ def log(issue_num: int | str, msg: str):
 
 # ── GitHub API helpers ────────────────────────────────────────────────────────
 
+
 def gh_get(path: str, **params):
-    r = requests.get(f"https://api.github.com{path}", headers=GH, params=params)
+    r = requests.get(
+        f"https://api.github.com{path}", headers=GH, params=params
+    )
     r.raise_for_status()
     return r.json()
+
 
 def gh_post(path: str, body: dict):
     r = requests.post(f"https://api.github.com{path}", headers=GH, json=body)
     r.raise_for_status()
     return r.json()
+
 
 def gh_put(path: str, body: dict):
     r = requests.put(f"https://api.github.com{path}", headers=GH, json=body)
@@ -58,18 +67,21 @@ def gh_put(path: str, body: dict):
 
 # ── STEP 1: 이슈 수집 ────────────────────────────────────────────────────────
 
+
 def fetch_issues(limit: int = 5) -> list[dict]:
     issues = gh_get(f"/repos/{REPO}/issues", state="open", per_page=limit)
     # PR이 아닌 것, 이미 처리 중이거나(bot-processing) 끝난 것(bot-done)은 제외
     skip_labels = {"bot-processing", "bot-done"}
     return [
-        i for i in issues
+        i
+        for i in issues
         if "pull_request" not in i
         and not skip_labels & {l["name"] for l in i.get("labels", [])}
     ]
 
 
 # ── STEP 2: 리포 구조 파악 (백그라운드형 핵심) ───────────────────────────────
+
 
 def read_repo_context(max_files: int = 20) -> str:
     """
@@ -79,19 +91,27 @@ def read_repo_context(max_files: int = 20) -> str:
     try:
         tree = gh_get(f"/repos/{REPO}/git/trees/HEAD", recursive=1)
         files = [
-            f["path"] for f in tree.get("tree", [])
+            f["path"]
+            for f in tree.get("tree", [])
             if f["type"] == "blob"
             and f["path"].endswith((".py", ".js", ".ts", ".go", ".java"))
-            and not f["path"].startswith(("node_modules", ".git", "venv", "__pycache__"))
+            and not f["path"].startswith(
+                ("node_modules", ".git", "venv", "__pycache__")
+            )
         ][:max_files]
 
-        context_parts = [f"=== Repo: {REPO} ===", f"Files: {', '.join(files[:30])}\n"]
+        context_parts = [
+            f"=== Repo: {REPO} ===",
+            f"Files: {', '.join(files[:30])}\n",
+        ]
 
         # 핵심 파일 내용 읽기 (최대 5개)
         for fpath in files[:5]:
             try:
                 data = gh_get(f"/repos/{REPO}/contents/{fpath}")
-                content = base64.b64decode(data["content"]).decode(errors="replace")
+                content = base64.b64decode(data["content"]).decode(
+                    errors="replace"
+                )
                 context_parts.append(f"--- {fpath} ---\n{content[:800]}\n")
             except Exception:
                 pass
@@ -103,7 +123,10 @@ def read_repo_context(max_files: int = 20) -> str:
 
 # ── STEP 3: AI — 계획 수립 ───────────────────────────────────────────────────
 
-def plan_solution(issue_title: str, issue_body: str, repo_context: str) -> dict:
+
+def plan_solution(
+    issue_title: str, issue_body: str, repo_context: str
+) -> dict:
     """
     코드 바로 생성 X → 먼저 계획(파일명, 접근법, 테스트 방법)을 수립.
     """
@@ -136,22 +159,35 @@ Return ONLY valid JSON (no markdown):
     try:
         plan = json.loads(raw)
     except json.JSONDecodeError:
-        plan = {"filename": "solutions/issue_unknown.py", "approach": raw,
-                "test_cases": [], "complexity": "medium"}
+        plan = {
+            "filename": "solutions/issue_unknown.py",
+            "approach": raw,
+            "test_cases": [],
+            "complexity": "medium",
+        }
     plan.setdefault("resource_limits", {})
     return plan
 
 
 # ── STEP 4: AI — 코드 + 테스트 생성 ─────────────────────────────────────────
 
+
 def generate_code_and_tests(
-    issue_num: int, issue_title: str, issue_body: str,
-    plan: dict, repo_context: str, prior_error: str = ""
+    issue_num: int,
+    issue_title: str,
+    issue_body: str,
+    plan: dict,
+    repo_context: str,
+    prior_error: str = "",
 ) -> tuple[str, str]:
     """
     실패 시 prior_error를 넘겨서 재시도 → 자가 수정 루프.
     """
-    retry_hint = f"\nPREVIOUS ATTEMPT FAILED:\n{prior_error}\nFix that error." if prior_error else ""
+    retry_hint = (
+        f"\nPREVIOUS ATTEMPT FAILED:\n{prior_error}\nFix that error."
+        if prior_error
+        else ""
+    )
     limits = plan.get("resource_limits") or {}
     has_resource_check = any(v is not None for v in limits.values())
 
@@ -177,7 +213,7 @@ REPO CONTEXT:
 ISSUE #{issue_num}: {issue_title}
 {issue_body}
 
-PLAN: {plan.get('approach', '')}
+PLAN: {plan.get("approach", "")}
 {retry_hint}
 
 Rules:
@@ -189,16 +225,17 @@ Rules:
 """
 
     resource_test_note = (
-        f"\nNote: this module may also contain an `if __name__ == \"__main__\":` "
+        f'\nNote: this module may also contain an `if __name__ == "__main__":` '
         f"block that does heavier work under a resource limit ({limits}) — that "
         f"block is checked separately by actually running the script, not by "
         f"these tests. Just test the functions directly, with small/cheap inputs."
-        if has_resource_check else ""
+        if has_resource_check
+        else ""
     )
     test_prompt = f"""
 Write pytest tests for the solution module at solutions/issue_{issue_num}.py.
 Issue: {issue_title}
-Test cases to cover: {plan.get('test_cases', [])}
+Test cases to cover: {plan.get("test_cases", [])}
 
 Import the solution at the top of the test file EXACTLY like this, then call
 whatever functions it defines as attributes of `solution` (e.g. solution.add(2, 3)):
@@ -211,14 +248,17 @@ unless the issue explicitly asks for one.
 Return ONLY raw Python code. Use pytest. No markdown fences.
 """
 
-    code  = _llm(code_prompt, temperature=0.2)
+    code = _llm(code_prompt, temperature=0.2)
     tests = _llm(test_prompt, temperature=0.1)
     return code, tests
 
 
 # ── STEP 5: 로컬 테스트 실행 (자가 검증) ────────────────────────────────────
 
-def run_tests_locally(issue_num: int, code: str, tests: str) -> tuple[bool, str]:
+
+def run_tests_locally(
+    issue_num: int, code: str, tests: str
+) -> tuple[bool, str]:
     """
     임시 디렉토리에서 pytest 실행 → 통과 여부 + 에러 메시지 반환.
     """
@@ -230,8 +270,18 @@ def run_tests_locally(issue_num: int, code: str, tests: str) -> tuple[bool, str]
         (Path(tmpdir) / f"test_issue_{issue_num}.py").write_text(tests)
 
         result = subprocess.run(
-            ["python", "-m", "pytest", f"test_issue_{issue_num}.py", "-v", "--tb=short"],
-            cwd=tmpdir, capture_output=True, text=True, timeout=30
+            [
+                "python",
+                "-m",
+                "pytest",
+                f"test_issue_{issue_num}.py",
+                "-v",
+                "--tb=short",
+            ],
+            cwd=tmpdir,
+            capture_output=True,
+            text=True,
+            timeout=30,
         )
         passed = result.returncode == 0
         output = result.stdout[-1500:] + result.stderr[-500:]
@@ -243,6 +293,7 @@ def run_tests_locally(issue_num: int, code: str, tests: str) -> tuple[bool, str]
 # "한도를 설정하고, 그 이상이면 코드에 이상이 있다고 본다" 를 코드로 구현한 것.
 # /proc 을 직접 읽는 이유: 이 워크플로는 ubuntu-latest(Linux) 러너에서만 돌고,
 # 별도 의존성(psutil 등) 없이 동작해야 해서.
+
 
 def _read_rss_mb(pid: int) -> float:
     with open(f"/proc/{pid}/status") as f:
@@ -269,17 +320,20 @@ _HARD_MEM_CEILING_MB = 2048
 
 def _apply_hard_memory_ceiling():
     """subprocess의 preexec_fn으로 전달 — 반드시 함수 자체를 넘겨야 하며
-    호출 결과(None)를 넘기면 자식 프로세스에 아무 제한도 걸리지 않는다."""
+    호출 결과(None)를 넘기면 자식 프로세스에 아무 제한도 걸리지 않는다.
+    """
     try:
         import resource as _resource
+
         cap = _HARD_MEM_CEILING_MB * 1024 * 1024
         _resource.setrlimit(_resource.RLIMIT_AS, (cap, cap))
     except (ValueError, OSError):
         pass
 
 
-def check_resource_usage(issue_num: int, code: str, limits: dict,
-                          poll_interval: float = 0.2) -> tuple[bool, str]:
+def check_resource_usage(
+    issue_num: int, code: str, limits: dict, poll_interval: float = 0.2
+) -> tuple[bool, str]:
     """
     생성된 코드를 실제로 `python issue_N.py`로 실행하면서 RSS/CPU를 주기적으로
     관측. limits(memory_mb/cpu_pct) 를 넘는 순간 즉시 종료하고 "코드 결함"으로
@@ -294,8 +348,11 @@ def check_resource_usage(issue_num: int, code: str, limits: dict,
         script.write_text(code)
 
         proc = subprocess.Popen(
-            ["python3", script.name], cwd=tmpdir,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            ["python3", script.name],
+            cwd=tmpdir,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
             preexec_fn=_apply_hard_memory_ceiling,
         )
         start = time.monotonic()
@@ -308,8 +365,10 @@ def check_resource_usage(issue_num: int, code: str, limits: dict,
                 elapsed = time.monotonic() - start
                 if elapsed > max_seconds:
                     proc.kill()
-                    return False, (f"timeout: {max_seconds}s 넘도록 끝나지 않음 "
-                                    f"(peak RSS={peak_rss:.1f}MB) — 코드 결함으로 간주")
+                    return False, (
+                        f"timeout: {max_seconds}s 넘도록 끝나지 않음 "
+                        f"(peak RSS={peak_rss:.1f}MB) — 코드 결함으로 간주"
+                    )
 
                 try:
                     peak_rss = max(peak_rss, _read_rss_mb(proc.pid))
@@ -317,7 +376,12 @@ def check_resource_usage(issue_num: int, code: str, limits: dict,
                         ticks = _read_cpu_ticks(proc.pid)
                         now = time.monotonic()
                         if last_ticks is not None and now > last_t:
-                            cpu_pct = (ticks - last_ticks) / _CLOCK_TICKS / (now - last_t) * 100
+                            cpu_pct = (
+                                (ticks - last_ticks)
+                                / _CLOCK_TICKS
+                                / (now - last_t)
+                                * 100
+                            )
                             peak_cpu = max(peak_cpu, cpu_pct)
                         last_ticks, last_t = ticks, now
                 except (FileNotFoundError, ProcessLookupError):
@@ -325,12 +389,16 @@ def check_resource_usage(issue_num: int, code: str, limits: dict,
 
                 if mem_limit is not None and peak_rss > mem_limit:
                     proc.kill()
-                    return False, (f"메모리 임계치 초과: RSS {peak_rss:.1f}MB > "
-                                    f"한도 {mem_limit}MB — 코드 결함(누수)으로 간주하고 종료")
+                    return False, (
+                        f"메모리 임계치 초과: RSS {peak_rss:.1f}MB > "
+                        f"한도 {mem_limit}MB — 코드 결함(누수)으로 간주하고 종료"
+                    )
                 if cpu_limit is not None and peak_cpu > cpu_limit:
                     proc.kill()
-                    return False, (f"CPU 임계치 초과: {peak_cpu:.1f}% > "
-                                    f"한도 {cpu_limit}% — 코드 결함으로 간주하고 종료")
+                    return False, (
+                        f"CPU 임계치 초과: {peak_cpu:.1f}% > "
+                        f"한도 {cpu_limit}% — 코드 결함으로 간주하고 종료"
+                    )
 
                 time.sleep(poll_interval)
         finally:
@@ -339,7 +407,10 @@ def check_resource_usage(issue_num: int, code: str, limits: dict,
 
         stdout, stderr = proc.communicate(timeout=5)
         if proc.returncode not in (0, None):
-            return False, f"프로세스가 비정상 종료(code={proc.returncode})\n{stderr[-1000:]}"
+            return (
+                False,
+                f"프로세스가 비정상 종료(code={proc.returncode})\n{stderr[-1000:]}",
+            )
 
         summary = f"peak RSS={peak_rss:.1f}MB"
         if cpu_limit is not None:
@@ -349,38 +420,57 @@ def check_resource_usage(issue_num: int, code: str, limits: dict,
 
 # ── STEP 6: GitHub에 커밋 + PR ───────────────────────────────────────────────
 
+
 def commit_and_pr(
-    issue_num: int, issue_title: str,
-    code: str, tests: str, test_output: str, plan: dict
+    issue_num: int,
+    issue_title: str,
+    code: str,
+    tests: str,
+    test_output: str,
+    plan: dict,
 ) -> str:
-    repo_info     = gh_get(f"/repos/{REPO}")
+    repo_info = gh_get(f"/repos/{REPO}")
     default_branch = repo_info["default_branch"]
-    sha           = gh_get(f"/repos/{REPO}/git/ref/heads/{default_branch}")["object"]["sha"]
+    sha = gh_get(f"/repos/{REPO}/git/ref/heads/{default_branch}")["object"][
+        "sha"
+    ]
 
     branch = f"bot/issue-{issue_num}"
     try:
-        gh_post(f"/repos/{REPO}/git/refs",
-                {"ref": f"refs/heads/{branch}", "sha": sha})
+        gh_post(
+            f"/repos/{REPO}/git/refs",
+            {"ref": f"refs/heads/{branch}", "sha": sha},
+        )
     except Exception:
         pass  # 브랜치 이미 존재
 
-    header = (f"# Auto-generated for issue #{issue_num}: {issue_title}\n"
-              f"# Generated: {datetime.utcnow().isoformat()}Z\n"
-              f"# Approach: {plan.get('approach', '')}\n\n")
+    header = (
+        f"# Auto-generated for issue #{issue_num}: {issue_title}\n"
+        f"# Generated: {datetime.utcnow().isoformat()}Z\n"
+        f"# Approach: {plan.get('approach', '')}\n\n"
+    )
 
-    _push_file(branch, plan.get("filename", f"solutions/issue_{issue_num}.py"),
-               header + code, f"fix: solve issue #{issue_num}")
-    _push_file(branch, f"tests/test_issue_{issue_num}.py",
-               tests, f"test: add tests for issue #{issue_num}")
+    _push_file(
+        branch,
+        plan.get("filename", f"solutions/issue_{issue_num}.py"),
+        header + code,
+        f"fix: solve issue #{issue_num}",
+    )
+    _push_file(
+        branch,
+        f"tests/test_issue_{issue_num}.py",
+        tests,
+        f"test: add tests for issue #{issue_num}",
+    )
 
     pr_body = textwrap.dedent(f"""
         Closes #{issue_num}
 
         ## 🤖 Auto-generated by Background Agent
 
-        **Approach:** {plan.get('approach', '')}
-        **Complexity:** {plan.get('complexity', 'unknown')}
-        **Tests:** {'✅ Passed' if '1 passed' in test_output or 'passed' in test_output else '⚠️ Check logs'}
+        **Approach:** {plan.get("approach", "")}
+        **Complexity:** {plan.get("complexity", "unknown")}
+        **Tests:** {"✅ Passed" if "1 passed" in test_output or "passed" in test_output else "⚠️ Check logs"}
 
         <details><summary>Test output</summary>
 
@@ -398,10 +488,15 @@ def commit_and_pr(
     """).strip()
 
     r = requests.post(
-        f"https://api.github.com/repos/{REPO}/pulls", headers=GH,
-        json={"title": f"[bot] fix #{issue_num}: {issue_title}",
-              "head": branch, "base": default_branch, "body": pr_body,
-              "draft": True}
+        f"https://api.github.com/repos/{REPO}/pulls",
+        headers=GH,
+        json={
+            "title": f"[bot] fix #{issue_num}: {issue_title}",
+            "head": branch,
+            "base": default_branch,
+            "body": pr_body,
+            "draft": True,
+        },
     )
     if r.status_code == 422:
         return "(PR already exists)"
@@ -411,12 +506,15 @@ def commit_and_pr(
 
 def _push_file(branch: str, filepath: str, content: str, message: str):
     url = f"/repos/{REPO}/contents/{filepath}"
-    existing = requests.get(f"https://api.github.com{url}", headers=GH,
-                            params={"ref": branch})
+    existing = requests.get(
+        f"https://api.github.com{url}", headers=GH, params={"ref": branch}
+    )
     sha = existing.json().get("sha") if existing.ok else None
-    payload = {"message": message,
-               "content": base64.b64encode(content.encode()).decode(),
-               "branch": branch}
+    payload = {
+        "message": message,
+        "content": base64.b64encode(content.encode()).decode(),
+        "branch": branch,
+    }
     if sha:
         payload["sha"] = sha
     gh_put(url, payload)
@@ -424,13 +522,16 @@ def _push_file(branch: str, filepath: str, content: str, message: str):
 
 # ── LLM 호출 ─────────────────────────────────────────────────────────────────
 
+
 def _llm(prompt: str, temperature: float = 0.2) -> str:
     r = requests.post(
         "https://api.upstage.ai/v1/chat/completions",  # Upstage Solar endpoint
         headers={"Authorization": f"Bearer {UPSTAGE_API_KEY}"},
-        json={"model": "solar-pro4",                   # 코딩+에이전트 최적화 모델
-              "messages": [{"role": "user", "content": prompt}],
-              "temperature": temperature},
+        json={
+            "model": "solar-pro4",  # 코딩+에이전트 최적화 모델
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": temperature,
+        },
         timeout=90,
     )
     r.raise_for_status()
@@ -438,6 +539,7 @@ def _llm(prompt: str, temperature: float = 0.2) -> str:
 
 
 # ── 하네스: AI가 삽질하는 걸 조기에 잡는 저렴한 체크 ───────────────────────────
+
 
 def check_syntax(code: str) -> tuple[bool, str]:
     """pytest를 돌릴 것도 없이 즉시 걸러내는 공짜 체크."""
@@ -448,7 +550,9 @@ def check_syntax(code: str) -> tuple[bool, str]:
         return False, str(e)
 
 
-def sub_agent_review(code: str, tests: str, issue_title: str) -> tuple[bool, str]:
+def sub_agent_review(
+    code: str, tests: str, issue_title: str
+) -> tuple[bool, str]:
     """
     메인 생성 루프와 같은 타이밍이 아니라 엇박자로 끼어드는 독립 검토자.
     같은 모델이 방금 쓴 코드를 같은 맥락으로 또 보면 자기 실수를 못 잡으므로,
@@ -492,27 +596,37 @@ Reply with just the one sentence, no preamble.
 def post_or_update_comment(num: int, comment_id, body: str):
     """댓글을 계속 새로 남기지 않고 하나를 계속 갱신 — 아침에 볼 진행 기록용."""
     if comment_id is None:
-        r = requests.post(f"https://api.github.com/repos/{REPO}/issues/{num}/comments",
-                           headers=GH, json={"body": body})
+        r = requests.post(
+            f"https://api.github.com/repos/{REPO}/issues/{num}/comments",
+            headers=GH,
+            json={"body": body},
+        )
         r.raise_for_status()
         return r.json()["id"]
-    requests.patch(f"https://api.github.com/repos/{REPO}/issues/comments/{comment_id}",
-                    headers=GH, json={"body": body})
+    requests.patch(
+        f"https://api.github.com/repos/{REPO}/issues/comments/{comment_id}",
+        headers=GH,
+        json={"body": body},
+    )
     return comment_id
 
 
 # ── 이슈 1개 전체 처리 파이프라인 ────────────────────────────────────────────
 
+
 def process_issue(issue: dict, repo_context: str):
-    num   = issue["number"]
+    num = issue["number"]
     title = issue["title"]
-    body  = issue.get("body") or ""
+    body = issue.get("body") or ""
 
     log(num, f"START — {title}")
 
     # 처리 중 레이블
-    requests.post(f"https://api.github.com/repos/{REPO}/issues/{num}/labels",
-                  headers=GH, json={"labels": ["bot-processing"]})
+    requests.post(
+        f"https://api.github.com/repos/{REPO}/issues/{num}/labels",
+        headers=GH,
+        json={"labels": ["bot-processing"]},
+    )
 
     # 계획 수립
     plan = plan_solution(title, body, repo_context)
@@ -524,18 +638,26 @@ def process_issue(issue: dict, repo_context: str):
     if has_resource_check:
         log(num, f"RESOURCE LIMITS — {limits}")
 
-    comment_id = None     # 진행 기록용 댓글 1개를 계속 갱신 (아침에 볼 기록)
+    comment_id = None  # 진행 기록용 댓글 1개를 계속 갱신 (아침에 볼 기록)
     progress_log = []
 
     error = ""
     passed = False
     for attempt in range(MAX_RETRIES + 1):
-        code, tests = generate_code_and_tests(num, title, body, plan, repo_context, error)
-        log(num, f"GENERATED code={len(code)}c tests={len(tests)}c (attempt {attempt+1})")
+        code, tests = generate_code_and_tests(
+            num, title, body, plan, repo_context, error
+        )
+        log(
+            num,
+            f"GENERATED code={len(code)}c tests={len(tests)}c (attempt {attempt + 1})",
+        )
 
         syntax_ok, syntax_err = check_syntax(code)
         if not syntax_ok:
-            passed, test_output = False, f"문법 오류(하네스에서 즉시 차단): {syntax_err}"
+            passed, test_output = (
+                False,
+                f"문법 오류(하네스에서 즉시 차단): {syntax_err}",
+            )
             log(num, f"HARNESS FAIL — {syntax_err}")
         else:
             try:
@@ -549,41 +671,59 @@ def process_issue(issue: dict, repo_context: str):
                 except Exception as e:
                     res_ok, res_msg = False, str(e)
                 passed = res_ok
-                test_output = f"{test_output}\n\n--- resource check ---\n{res_msg}"
+                test_output = (
+                    f"{test_output}\n\n--- resource check ---\n{res_msg}"
+                )
 
             # 종료 직전 훅 — 통과해서 나가려는 바로 그 순간마다 독립 리뷰어를 한 번 더 부름.
             # (자기가 쓴 코드를 같은 맥락으로 다시 보면 실수를 못 잡는다는 게 알려진 실패
             #  패턴이라, pytest만 믿고 바로 내보내지 않음)
             if passed:
                 sub_ok, sub_note = sub_agent_review(code, tests, title)
-                log(num, f"SUB-AGENT {'OK' if sub_ok else 'FLAG'} — {sub_note}")
+                log(
+                    num, f"SUB-AGENT {'OK' if sub_ok else 'FLAG'} — {sub_note}"
+                )
                 passed = sub_ok
-                test_output = f"{test_output}\n\n--- sub-agent review ---\n{sub_note}"
+                test_output = (
+                    f"{test_output}\n\n--- sub-agent review ---\n{sub_note}"
+                )
 
         log(num, f"TESTS {'PASS ✅' if passed else 'FAIL ❌'}")
 
         # 훅: 시도마다 sub 에이전트가 진행 메모를 남기고, 댓글 하나를 계속 갱신
-        status_line = (("PASS" if passed else "FAIL") + " — " + test_output[:150]).replace("\n", " ")
+        status_line = (
+            ("PASS" if passed else "FAIL") + " — " + test_output[:150]
+        ).replace("\n", " ")
         note = progress_note(title, attempt + 1, status_line)
         progress_log.append(f"- 시도 {attempt + 1}: {note}")
-        comment_id = post_or_update_comment(num, comment_id, "🤖 진행 중...\n\n" + "\n".join(progress_log))
+        comment_id = post_or_update_comment(
+            num, comment_id, "🤖 진행 중...\n\n" + "\n".join(progress_log)
+        )
 
         if passed:
             break
         error = test_output  # 실패 메시지를 다음 시도에 전달
 
-    requests.delete(f"https://api.github.com/repos/{REPO}/issues/{num}/labels/bot-processing",
-                    headers=GH)
+    requests.delete(
+        f"https://api.github.com/repos/{REPO}/issues/{num}/labels/bot-processing",
+        headers=GH,
+    )
 
     if not passed:
         # 검증 실패 — 깨진 코드를 올리지 않고, 진행 기록 댓글에 결론만 덧붙임
-        final_body = ("🤖 진행 기록\n\n" + "\n".join(progress_log) +
-                      f"\n\n**결론: {MAX_RETRIES + 1}번 시도했지만 검증 실패 — 커밋/PR 없이 중단. "
-                      f"사람이 확인해 주세요.**\n\n"
-                      f"<details><summary>마지막 검증 출력</summary>\n\n```\n{test_output[:1500]}\n```\n</details>")
+        final_body = (
+            "🤖 진행 기록\n\n"
+            + "\n".join(progress_log)
+            + f"\n\n**결론: {MAX_RETRIES + 1}번 시도했지만 검증 실패 — 커밋/PR 없이 중단. "
+            f"사람이 확인해 주세요.**\n\n"
+            f"<details><summary>마지막 검증 출력</summary>\n\n```\n{test_output[:1500]}\n```\n</details>"
+        )
         post_or_update_comment(num, comment_id, final_body)
-        requests.post(f"https://api.github.com/repos/{REPO}/issues/{num}/labels",
-                      headers=GH, json={"labels": ["bot-failed"]})
+        requests.post(
+            f"https://api.github.com/repos/{REPO}/issues/{num}/labels",
+            headers=GH,
+            json={"labels": ["bot-failed"]},
+        )
         log(num, "FAILED — no PR opened")
         return None
 
@@ -591,17 +731,24 @@ def process_issue(issue: dict, repo_context: str):
     pr_url = commit_and_pr(num, title, code, tests, test_output, plan)
     log(num, f"DRAFT PR OPENED — {pr_url}")
 
-    final_body = ("🤖 진행 기록\n\n" + "\n".join(progress_log) +
-                  f"\n\n**결론: ✅ 검증 통과, Draft PR 오픈 — {pr_url}**")
+    final_body = (
+        "🤖 진행 기록\n\n"
+        + "\n".join(progress_log)
+        + f"\n\n**결론: ✅ 검증 통과, Draft PR 오픈 — {pr_url}**"
+    )
     post_or_update_comment(num, comment_id, final_body)
-    requests.post(f"https://api.github.com/repos/{REPO}/issues/{num}/labels",
-                  headers=GH, json={"labels": ["bot-done"]})
+    requests.post(
+        f"https://api.github.com/repos/{REPO}/issues/{num}/labels",
+        headers=GH,
+        json={"labels": ["bot-done"]},
+    )
 
     log(num, "DONE")
     return pr_url
 
 
 # ── 메인: 병렬 실행 ──────────────────────────────────────────────────────────
+
 
 def main():
     log("AGENT", f"=== Background Agent start (workers={MAX_WORKERS}) ===")

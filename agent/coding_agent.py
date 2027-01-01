@@ -3,13 +3,14 @@
 구글 엔지니어 스타일 -- 이슈 감지 -> 코드 생성 -> PR 자동 제출
 """
 
-import os
 import json
-import time
+import os
 import subprocess
-import requests
+import time
 from datetime import datetime
 from pathlib import Path
+
+import requests
 
 GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "")
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
@@ -23,14 +24,18 @@ HEADERS = {
 
 # ── 1. 이슈 읽기 ─────────────────────────────────────────────────────────────
 
+
 def fetch_open_issues():
     url = f"https://api.github.com/repos/{REPO}/issues"
-    r = requests.get(url, headers=HEADERS, params={"state": "open", "per_page": 5})
+    r = requests.get(
+        url, headers=HEADERS, params={"state": "open", "per_page": 5}
+    )
     r.raise_for_status()
     return [i for i in r.json() if "pull_request" not in i]  # PR 제외
 
 
 # ── 2. AI 코드 생성 ──────────────────────────────────────────────────────────
+
 
 def ask_llm(prompt: str) -> str:
     url = "https://api.openai.com/v1/chat/completions"
@@ -60,6 +65,7 @@ def ask_llm(prompt: str) -> str:
 
 
 # ── 3. 브랜치 생성 + 파일 커밋 ──────────────────────────────────────────────
+
 
 def get_default_branch() -> str:
     url = f"https://api.github.com/repos/{REPO}"
@@ -110,6 +116,7 @@ def push_file(branch: str, filepath: str, content: str, message: str):
 
 # ── 4. PR 열기 ───────────────────────────────────────────────────────────────
 
+
 def open_pr(branch: str, base: str, title: str, body: str) -> str:
     url = f"https://api.github.com/repos/{REPO}/pulls"
     r = requests.post(
@@ -125,6 +132,7 @@ def open_pr(branch: str, base: str, title: str, body: str) -> str:
 
 # ── 5. 로그 ──────────────────────────────────────────────────────────────────
 
+
 def log(msg: str):
     ts = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
     line = f"[{ts}] {msg}"
@@ -135,6 +143,7 @@ def log(msg: str):
 
 
 # ── 6. 메인 루프 ─────────────────────────────────────────────────────────────
+
 
 def run_once():
     log("=== agent cycle start ===")
@@ -177,7 +186,9 @@ def run_once():
 
     filename = f"solutions/issue_{issue_num}.py"
     header = f"# Auto-generated fix for issue #{issue_num}: {issue_title}\n# {datetime.utcnow().isoformat()}Z\n\n"
-    push_file(branch, filename, header + code, f"fix: auto-solve issue #{issue_num}")
+    push_file(
+        branch, filename, header + code, f"fix: auto-solve issue #{issue_num}"
+    )
 
     # PR 열기
     pr_url = open_pr(
