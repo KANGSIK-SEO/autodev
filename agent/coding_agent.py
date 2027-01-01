@@ -1,12 +1,10 @@
-"""
-24/7 Coding Agent
+"""24/7 Coding Agent.
+
 구글 엔지니어 스타일 -- 이슈 감지 -> 코드 생성 -> PR 자동 제출
 """
 
-import json
+import base64
 import os
-import subprocess
-import time
 from datetime import datetime
 from pathlib import Path
 
@@ -26,6 +24,7 @@ HEADERS = {
 
 
 def fetch_open_issues():
+    """열린 이슈를 최대 5개 가져온다 (PR 제외)."""
     url = f"https://api.github.com/repos/{REPO}/issues"
     r = requests.get(
         url, headers=HEADERS, params={"state": "open", "per_page": 5}
@@ -38,6 +37,7 @@ def fetch_open_issues():
 
 
 def ask_llm(prompt: str) -> str:
+    """OpenAI에 이슈 내용을 보내 파이썬 코드를 받는다."""
     url = "https://api.openai.com/v1/chat/completions"
     payload = {
         "model": "gpt-4o-mini",
@@ -46,7 +46,8 @@ def ask_llm(prompt: str) -> str:
                 "role": "system",
                 "content": (
                     "You are a senior software engineer. "
-                    "Given a GitHub issue, write ONLY the Python code that solves it. "
+                    "Given a GitHub issue, write ONLY the Python code that "
+                    "solves it. "
                     "Return raw code — no markdown fences, no explanation."
                 ),
             },
@@ -68,6 +69,7 @@ def ask_llm(prompt: str) -> str:
 
 
 def get_default_branch() -> str:
+    """리포의 기본 브랜치 이름을 반환한다."""
     url = f"https://api.github.com/repos/{REPO}"
     r = requests.get(url, headers=HEADERS)
     r.raise_for_status()
@@ -75,6 +77,7 @@ def get_default_branch() -> str:
 
 
 def get_branch_sha(branch: str) -> str:
+    """브랜치의 최신 커밋 SHA를 반환한다."""
     url = f"https://api.github.com/repos/{REPO}/git/ref/heads/{branch}"
     r = requests.get(url, headers=HEADERS)
     r.raise_for_status()
@@ -82,6 +85,7 @@ def get_branch_sha(branch: str) -> str:
 
 
 def create_branch(branch: str, sha: str):
+    """해당 SHA에서 새 브랜치를 만든다. 이미 있으면 그대로 둔다."""
     url = f"https://api.github.com/repos/{REPO}/git/refs"
     r = requests.post(
         url,
@@ -94,9 +98,7 @@ def create_branch(branch: str, sha: str):
 
 
 def push_file(branch: str, filepath: str, content: str, message: str):
-    """GitHub Contents API로 파일 1개 커밋"""
-    import base64
-
+    """파일 1개를 GitHub Contents API로 커밋한다."""
     url = f"https://api.github.com/repos/{REPO}/contents/{filepath}"
     # 기존 파일 SHA 확인 (없으면 신규 생성)
     existing = requests.get(url, headers=HEADERS, params={"ref": branch})
@@ -118,6 +120,7 @@ def push_file(branch: str, filepath: str, content: str, message: str):
 
 
 def open_pr(branch: str, base: str, title: str, body: str) -> str:
+    """PR을 열고 주소를 반환한다. 이미 있으면 안내 문구를 반환한다."""
     url = f"https://api.github.com/repos/{REPO}/pulls"
     r = requests.post(
         url,
@@ -134,6 +137,7 @@ def open_pr(branch: str, base: str, title: str, body: str) -> str:
 
 
 def log(msg: str):
+    """로그 한 줄을 화면에 찍고 logs/run.log에도 덧붙인다."""
     ts = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
     line = f"[{ts}] {msg}"
     print(line)
@@ -146,6 +150,7 @@ def log(msg: str):
 
 
 def run_once():
+    """첫 번째 열린 이슈를 골라 코드 생성부터 PR까지 한 번 처리한다."""
     log("=== agent cycle start ===")
 
     issues = fetch_open_issues()
@@ -161,7 +166,7 @@ def run_once():
     log(f"picked issue #{issue_num}: {issue_title}")
 
     # 이미 bot이 처리 중인지 레이블 확인
-    labels = [l["name"] for l in issue.get("labels", [])]
+    labels = [label["name"] for label in issue.get("labels", [])]
     if "bot-processing" in labels:
         log("already processing -- skip")
         return
@@ -174,7 +179,10 @@ def run_once():
     )
 
     # AI 코드 생성
-    prompt = f"Issue #{issue_num}: {issue_title}\n\n{issue_body}\n\nWrite Python code to solve this."
+    prompt = (
+        f"Issue #{issue_num}: {issue_title}\n\n{issue_body}\n\n"
+        "Write Python code to solve this."
+    )
     code = ask_llm(prompt)
     log(f"generated {len(code)} chars of code")
 
@@ -185,7 +193,10 @@ def run_once():
     create_branch(branch, sha)
 
     filename = f"solutions/issue_{issue_num}.py"
-    header = f"# Auto-generated fix for issue #{issue_num}: {issue_title}\n# {datetime.utcnow().isoformat()}Z\n\n"
+    header = (
+        f"# Auto-generated fix for issue #{issue_num}: {issue_title}\n"
+        f"# {datetime.utcnow().isoformat()}Z\n\n"
+    )
     push_file(
         branch, filename, header + code, f"fix: auto-solve issue #{issue_num}"
     )
